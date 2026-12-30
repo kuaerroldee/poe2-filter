@@ -108,7 +108,7 @@ export function evaluateMarket(snapshot, config) {
   const sharedUniquePolicy = config.sharedUniquePolicy || 'any_chase';
   const safety = {
     showWaystones: true,
-    minWaystoneTier: 14,
+    minWaystoneTier: 15,
     showTablets: true,
     showGold: true,
     minGoldStack: 1000,
@@ -584,9 +584,12 @@ export function evaluateMarket(snapshot, config) {
   }
 
   if (safety.showWaystones) {
+    const alwaysTier = Math.max(1, Math.min(16, Number(safety.minWaystoneTier) || 15));
     playbookItems.push({
       id: 'rule-waystones',
-      name: `Waystones (Tier ${safety.minWaystoneTier}+)`,
+      name: alwaysTier > 1
+        ? `Waystones (Auto-Climb -> Tier ${alwaysTier}+ Always Shown)`
+        : 'Waystones (All Tiers Always Shown)',
       baseType: 'Waystones',
       category: 'Mapping',
       actionGroup: 'safety',
@@ -594,10 +597,15 @@ export function evaluateMarket(snapshot, config) {
       shown: true,
       icon: null,
       ...convertFromExalted(0, rates),
-      whyValuable: `Endgame progression safety rule — shows Tier ${safety.minWaystoneTier}+ Waystones so you never run out of maps.`,
-      beforeYouSell: ['Run or bulk-sell high-tier maps with good pack size/rarity modifiers.'],
+      whyValuable: alwaysTier > 1
+        ? `Automatically shows your current tier, upgrades, and 1-tier-below Waystones while climbing toward Tier ${alwaysTier} (AreaLevel 65–${64 + alwaysTier - 1}). Once you reach Tier ${alwaysTier}+ maps, lower tiers auto-hide and Tier ${alwaysTier}+ always stand out with a bright green beam.`
+        : 'Endgame progression safety rule — shows all Waystones so you never run out of maps.',
+      beforeYouSell: [
+        'While climbing: pick up at-tier and 1-tier-below Waystones to 3-to-1 upgrade at the Forgemaster\'s Bench.',
+        `At Tier ${alwaysTier}+: roll good rare Waystones (Alch/Exalt) for boss sustain or Vaal T15s chasing Tier 16 (Area Level 80+).`,
+      ],
       tradeUrl: buildTrade2Url(league, 'Waystone'),
-      visual: VISUAL_PRESETS.safety_map,
+      visual: VISUAL_PRESETS.waystone_top,
     });
   }
 

@@ -231,7 +231,8 @@ export function SimulatorTab({
           <GroundLabelPreview label="Warmonger Bow" visual={VISUAL_PRESETS.craft_high} />
           <GroundLabelPreview label="Vaal Unique" visual={VISUAL_PRESETS.vaal} />
           <GroundLabelPreview label="Gold Ring (Check)" visual={VISUAL_PRESETS.verify_unique} />
-          <GroundLabelPreview label="Waystone (Tier 15)" visual={VISUAL_PRESETS.safety_map} />
+          <GroundLabelPreview label="Waystone (Tier 15+)" visual={VISUAL_PRESETS.waystone_top} />
+          <GroundLabelPreview label="Waystone (Climbing)" visual={VISUAL_PRESETS.safety_map} />
           <GroundLabelPreview label="1420 Gold" visual={VISUAL_PRESETS.safety_gold} />
         </div>
       </section>
@@ -267,10 +268,12 @@ export function SimulatorTab({
               checked={config.safetyOverrides.showWaystones}
               onChange={(e) => updateSafety({ showWaystones: e.target.checked })}
             />
-            Always show Waystones Tier {config.safetyOverrides.minWaystoneTier}+
+            {config.safetyOverrides.minWaystoneTier > 1
+              ? `Waystones: Auto-climb to Tier ${config.safetyOverrides.minWaystoneTier} & always show Tier ${config.safetyOverrides.minWaystoneTier}+`
+              : 'Always show all Waystones (Tier 1+)'}
           </label>
           <div className="field">
-            <label htmlFor="cfg-ws-tier" className="field-label">Min Waystone Tier</label>
+            <label htmlFor="cfg-ws-tier" className="field-label">Always-Show Waystone Tier</label>
             <input
               id="cfg-ws-tier"
               type="number"
@@ -279,7 +282,7 @@ export function SimulatorTab({
               className="num-input"
               disabled={!config.safetyOverrides.showWaystones}
               value={config.safetyOverrides.minWaystoneTier}
-              onChange={(e) => updateSafety({ minWaystoneTier: Math.max(1, Math.min(16, Number(e.target.value) || 14)) })}
+              onChange={(e) => updateSafety({ minWaystoneTier: Math.max(1, Math.min(16, Number(e.target.value) || 15)) })}
             />
           </div>
 

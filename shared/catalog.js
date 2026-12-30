@@ -324,6 +324,19 @@ export const VISUAL_PRESETS = {
     iconColor: 'Green',
     iconShape: 'Square',
   },
+  waystone_top: {
+    fontSize: 42,
+    text: [12, 36, 22, 255],
+    border: [255, 255, 255, 255],
+    bg: [85, 225, 145, 255],
+    soundId: 5,
+    soundVol: 260,
+    beam: 'Green',
+    beamTemp: false,
+    iconSize: 0,
+    iconColor: 'Green',
+    iconShape: 'Square',
+  },
   safety_gold: {
     fontSize: 36,
     text: [255, 230, 130, 255],
@@ -515,7 +528,7 @@ export const DEFAULT_CONFIG = {
   sharedUniquePolicy: 'any_chase',
   safetyOverrides: {
     showWaystones: true,
-    minWaystoneTier: 14,
+    minWaystoneTier: 15,
     showTablets: true,
     showGold: true,
     minGoldStack: 1000,

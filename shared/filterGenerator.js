@@ -328,13 +328,37 @@ export function generatePs5Filter(evaluation, config = {}) {
     );
   }
   if (safety.showWaystones) {
+    const alwaysTier = Math.max(1, Math.min(16, Number(safety.minWaystoneTier) || 15));
     sections.push(
       rule(
-        `Waystones Tier ${safety.minWaystoneTier}+`,
-        ['Class == "Waystones"', `WaystoneTier >= ${safety.minWaystoneTier}`],
-        VISUAL_PRESETS.safety_map
+        `Waystones Tier ${alwaysTier}+ (Always Show)`,
+        ['Class == "Waystones"', `WaystoneTier >= ${alwaysTier}`],
+        VISUAL_PRESETS.waystone_top
       )
     );
+
+    // Smart progression rules: while climbing toward Tier 15 (AreaLevel 65 = T1 .. 78 = T14),
+    // automatically show current-tier, upgrade-tier, and 1-tier-below Waystones (for 3-to-1 reforging),
+    // then hide lower tiers once you outlevel them (T1-T14 auto-hide in T15+ maps at AreaLevel 79+).
+    if (alwaysTier > 1) {
+      const maxProgArea = 64 + alwaysTier - 1;
+      const byMaxArea = new Map();
+      for (let tier = alwaysTier - 1; tier >= 1; tier--) {
+        const maxArea = Math.min(64 + tier + 1, maxProgArea);
+        byMaxArea.set(maxArea, tier);
+      }
+      const progressionSteps = [...byMaxArea.entries()].sort((a, b) => b[0] - a[0]);
+      for (const [maxArea, minTier] of progressionSteps) {
+        const mapTierLabel = maxArea - 64;
+        sections.push(
+          rule(
+            `Waystone Climb: Tier ${minTier}+ (in maps up to T${mapTierLabel}, AreaLevel <= ${maxArea})`,
+            ['Class == "Waystones"', `AreaLevel <= ${maxArea}`, `WaystoneTier >= ${minTier}`],
+            VISUAL_PRESETS.safety_map
+          )
+        );
+      }
+    }
   }
   if (safety.showGold) {
     sections.push(

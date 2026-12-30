@@ -126,8 +126,80 @@ describe('PS5 filter generator & validator', () => {
     expect(filterText.indexOf('AlwaysShow True')).toBeLessThan(filterText.indexOf('Hide # Final catch-all'));
     expect(filterText).toContain('IsVaalUnique True');
     expect(filterText).toContain('StackSize >= 4');
-    expect(filterText).toContain('WaystoneTier >= 14');
+    expect(filterText).toContain('WaystoneTier >= 15');
+    expect(filterText).toContain('AreaLevel <= 78');
+    expect(filterText).toContain('AreaLevel <= 66');
+    expect(filterText).not.toContain('AreaLevel <= 79');
     expect(filterText).toContain('GemLevel >= 19');
+  });
+
+  it('auto-climbs Waystones through T1-T14 by AreaLevel and always shows T15+ in all zones', () => {
+    const ev = evaluateMarket(MOCK_SNAPSHOT, DEFAULT_CONFIG);
+    const filterText = generatePs5Filter(ev, DEFAULT_CONFIG);
+    const validation = validatePs5Filter(filterText);
+    expect(validation.valid).toBe(true);
+    expect(validation.warnings).toEqual([]);
+
+    // Parse all Waystone Show blocks and simulate PoE 2 first-match evaluation
+    const blocks = filterText.split(/\n\n+/).filter((b) => b.includes('Class == "Waystones"'));
+    const waystoneRules = blocks.map((b) => {
+      const tierMatch = /WaystoneTier >= (\d+)/.exec(b);
+      const areaMatch = /AreaLevel <= (\d+)/.exec(b);
+      return {
+        minTier: tierMatch ? Number(tierMatch[1]) : 1,
+        maxArea: areaMatch ? Number(areaMatch[1]) : Infinity,
+        isTopStyle: b.includes('SetFontSize 42'),
+      };
+    });
+
+    const matchesWaystone = (areaLevel, waystoneTier) =>
+      waystoneRules.find((r) => areaLevel <= r.maxArea && waystoneTier >= r.minTier) || null;
+
+    // In T1 map (AreaLevel 65) and campaign (AreaLevel 64): T1, T2, T15 all show
+    expect(matchesWaystone(64, 1)).toBeTruthy();
+    expect(matchesWaystone(65, 1)).toBeTruthy();
+    expect(matchesWaystone(65, 2)).toBeTruthy();
+    expect(matchesWaystone(65, 15)?.isTopStyle).toBe(true);
+
+    // In T10 map (AreaLevel 74): T8 hides, T9 (1 below), T10, T11, and T15 show
+    expect(matchesWaystone(74, 8)).toBeNull();
+    expect(matchesWaystone(74, 9)?.isTopStyle).toBe(false);
+    expect(matchesWaystone(74, 10)?.isTopStyle).toBe(false);
+    expect(matchesWaystone(74, 11)?.isTopStyle).toBe(false);
+    expect(matchesWaystone(74, 15)?.isTopStyle).toBe(true);
+
+    // In T14 map (AreaLevel 78): T12 hides, T13/T14 climb show, T15 shows top style
+    expect(matchesWaystone(78, 12)).toBeNull();
+    expect(matchesWaystone(78, 13)?.isTopStyle).toBe(false);
+    expect(matchesWaystone(78, 14)?.isTopStyle).toBe(false);
+    expect(matchesWaystone(78, 15)?.isTopStyle).toBe(true);
+
+    // In T15 map (AreaLevel 79) and Irradiated/T16 (AreaLevel 82): T1-T14 hide, T15 & T16 ALWAYS show
+    for (let t = 1; t <= 14; t++) {
+      expect(matchesWaystone(79, t)).toBeNull();
+      expect(matchesWaystone(82, t)).toBeNull();
+    }
+    expect(matchesWaystone(79, 15)?.isTopStyle).toBe(true);
+    expect(matchesWaystone(79, 16)?.isTopStyle).toBe(true);
+    expect(matchesWaystone(82, 15)?.isTopStyle).toBe(true);
+    expect(matchesWaystone(82, 16)?.isTopStyle).toBe(true);
+
+    // When minWaystoneTier is 1, only unconditional Tier 1+ rule is emitted (no AreaLevel climb rules)
+    const allTierCfg = {
+      ...DEFAULT_CONFIG,
+      safetyOverrides: { ...DEFAULT_CONFIG.safetyOverrides, minWaystoneTier: 1 },
+    };
+    const allTierFilter = generatePs5Filter(evaluateMarket(MOCK_SNAPSHOT, allTierCfg), allTierCfg);
+    expect(allTierFilter).toContain('WaystoneTier >= 1');
+    expect(allTierFilter).not.toContain('Waystone Climb:');
+
+    // When showWaystones is false, no Waystone rules are emitted
+    const noWsCfg = {
+      ...DEFAULT_CONFIG,
+      safetyOverrides: { ...DEFAULT_CONFIG.safetyOverrides, showWaystones: false },
+    };
+    const noWsFilter = generatePs5Filter(evaluateMarket(MOCK_SNAPSHOT, noWsCfg), noWsCfg);
+    expect(noWsFilter).not.toContain('Class == "Waystones"');
   });
 
   it('rejects console-incompatible directives and invalid ranges', () => {
