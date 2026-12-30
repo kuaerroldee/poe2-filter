@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "MarketSnapshot": {
+      "title": "Market Snapshot",
+      "description": "Server-owned live Path of Exile 2 economy snapshot normalized from poe.ninja and poe2scout.",
+      "type": "object",
+      "properties": {
+        "league": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "maxLength": 64 },
+        "fetchedAt": { "type": "string", "maxLength": 64 },
+        "rates": { "type": "object" },
+        "exchangeItems": { "type": "array" },
+        "uniqueItems": { "type": "array" },
+        "tabletItems": { "type": "array" }
+      },
+      "required": ["league", "source", "fetchedAt", "rates"]
+    },
+    "FilterConfig": {
+      "title": "Filter Config",
+      "description": "Owner-scoped Path of Exile 2 profit filter preset and overrides.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "league": { "type": "string", "maxLength": 80 },
+        "thresholdUnit": { "type": "string", "pattern": "^(exalted|chaos|divine)$" },
+        "thresholdValue": { "type": "number" },
+        "stackMathEnabled": { "type": "boolean" },
+        "maxStackThreshold": { "type": "number" },
+        "minListingCount": { "type": "number" },
+        "chancePolicy": { "type": "string", "pattern": "^(balanced|strict_ev|jackpot)$" },
+        "sharedUniquePolicy": { "type": "string", "pattern": "^(any_chase|high_only|hide_ambiguous)$" },
+        "safetyOverrides": { "type": "object" },
+        "customBaseOverrides": { "type": "object" },
+        "autoSyncEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "league",
+        "thresholdUnit",
+        "thresholdValue",
+        "stackMathEnabled",
+        "maxStackThreshold",
+        "minListingCount",
+        "chancePolicy",
+        "sharedUniquePolicy",
+        "safetyOverrides",
+        "customBaseOverrides",
+        "autoSyncEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FilterHistory": {
+      "title": "Filter History",
+      "description": "Immutable owner-scoped log of exported or synced PS5 filter snapshots.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "configId": { "type": "string", "maxLength": 128 },
+        "league": { "type": "string", "maxLength": 80 },
+        "thresholdLabel": { "type": "string", "maxLength": 48 },
+        "shownCount": { "type": "number" },
+        "hiddenCount": { "type": "number" },
+        "syncMethod": { "type": "string", "pattern": "^(copy|download|oauth)$" },
+        "poeFilterId": { "type": "string", "maxLength": 128 },
+        "validationPassed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "ownerId",
+        "configId",
+        "league",
+        "thresholdLabel",
+        "shownCount",
+        "hiddenCount",
+        "syncMethod",
+        "poeFilterId",
+        "validationPassed",
+        "createdAt"
+      ]
+    },
+    "OAuthConnection": {
+      "title": "OAuth Connection",
+      "description": "Server-owned Grinding Gear Games OAuth 2.1 client configuration and tokens (never readable from browser).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 200 },
+        "clientSecret": { "type": "string", "maxLength": 400 },
+        "redirectUri": { "type": "string", "maxLength": 512 },
+        "poeFilterId": { "type": "string", "maxLength": 128 },
+        "poeFilterName": { "type": "string", "maxLength": 80 },
+        "poeUsername": { "type": "string", "maxLength": 120 },
+        "autoSyncEnabled": { "type": "boolean" },
+        "activeConfigSnapshot": { "type": "object" },
+        "accessToken": { "type": "string", "maxLength": 4096 },
+        "refreshToken": { "type": "string", "maxLength": 4096 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "lastSyncAt": { "type": "string", "maxLength": 64 },
+        "lastSyncStatus": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["userId"]
+    }
+  },
+  "firestore": {
+    "/marketSnapshots/{snapshotId}": {
+      "schema": "MarketSnapshot",
+      "description": "Server-managed live market snapshots and hourly diffs."
+    },
+    "/filterConfigs/{configId}": {
+      "schema": "FilterConfig",
+      "description": "User-owned saved filter thresholds, policies, and base overrides."
+    },
+    "/filterHistory/{entryId}": {
+      "schema": "FilterHistory",
+      "description": "Immutable export and PS5 sync audit history per user."
+    },
+    "/oauthConnections/{userId}": {
+      "schema": "OAuthConnection",
+      "description": "Server-only GGG OAuth 2.1 tokens and auto-sync settings."
+    }
+  }
+}

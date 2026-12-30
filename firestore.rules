@@ -1,0 +1,212 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. marketSnapshots/{snapshotId} (server-only via Admin SDK)
+//    -> league, source, fetchedAt, rates, exchangeItems, uniqueItems, tabletItems
+// 2. oauthConnections/{userId} (server-only via Admin SDK; stores confidential OAuth credentials/tokens)
+//    -> userId, clientId, clientSecret, redirectUri, poeFilterId, poeFilterName, poeUsername, autoSyncEnabled, activeConfigSnapshot, accessToken, refreshToken, expiresAt, lastSyncAt, lastSyncStatus
+// 3. filterConfigs/{configId} (owner-scoped user presets)
+//    -> ownerId (string, immutable, <= 128), name (string, <= 80), league (string, <= 80),
+//       thresholdUnit ('exalted'|'chaos'|'divine'), thresholdValue (number, 0.01..10000),
+//       stackMathEnabled (bool), maxStackThreshold (number, 2..20), minListingCount (number, 0..100),
+//       chancePolicy ('balanced'|'strict_ev'|'jackpot'), sharedUniquePolicy ('any_chase'|'high_only'|'hide_ambiguous'),
+//       safetyOverrides (map, strict keys & types), customBaseOverrides (map, <= 100 entries),
+//       autoSyncEnabled (bool), createdAt (string, immutable, <= 64), updatedAt (string, <= 64)
+// 4. filterHistory/{entryId} (owner-scoped immutable export/sync audit entries)
+//    -> ownerId (string, immutable, <= 128), configId (string, <= 128), league (string, <= 80),
+//       thresholdLabel (string, <= 48), shownCount (number, 0..50000), hiddenCount (number, 0..50000),
+//       syncMethod ('copy'|'download'|'oauth'), poeFilterId (string, <= 128),
+//       validationPassed (bool), createdAt (string, <= 64)
+//
+// Access Matrix:
+// - marketSnapshots/{snapshotId}: read/write denied to all clients (server Admin SDK only).
+// - oauthConnections/{userId}: read/write denied to all clients (server Admin SDK only).
+// - filterConfigs/{configId}: get/list/delete -> owner only (resource.data.ownerId == request.auth.uid);
+//     create -> authenticated owner only with isValidFilterConfig;
+//     update -> authenticated owner only with isValidFilterConfig and immutable ownerId, createdAt.
+// - filterHistory/{entryId}: get/list/delete -> owner only (resource.data.ownerId == request.auth.uid);
+//     create -> authenticated owner only with isValidFilterHistory; update -> denied (immutable).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isIsoTimestampString(val) {
+      return val is string
+        && val.size() >= 10
+        && val.size() <= 64
+        && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.*$");
+    }
+
+    function isValidSafetyOverrides(m) {
+      return m is map
+        && m.keys().hasAll([
+          'showWaystones',
+          'minWaystoneTier',
+          'showTablets',
+          'showGold',
+          'minGoldStack',
+          'showHighUncutGems',
+          'minUncutGemLevel',
+          'showExceptional',
+          'minExceptionalQuality',
+          'showVaalTargets'
+        ])
+        && m.keys().hasOnly([
+          'showWaystones',
+          'minWaystoneTier',
+          'showTablets',
+          'showGold',
+          'minGoldStack',
+          'showHighUncutGems',
+          'minUncutGemLevel',
+          'showExceptional',
+          'minExceptionalQuality',
+          'showVaalTargets'
+        ])
+        && m.showWaystones is bool
+        && m.minWaystoneTier is number && m.minWaystoneTier >= 1 && m.minWaystoneTier <= 16
+        && m.showTablets is bool
+        && m.showGold is bool
+        && m.minGoldStack is number && m.minGoldStack >= 100 && m.minGoldStack <= 10000
+        && m.showHighUncutGems is bool
+        && m.minUncutGemLevel is number && m.minUncutGemLevel >= 1 && m.minUncutGemLevel <= 20
+        && m.showExceptional is bool
+        && m.minExceptionalQuality is number && m.minExceptionalQuality >= 1 && m.minExceptionalQuality <= 40
+        && m.showVaalTargets is bool;
+    }
+
+    function isValidFilterConfig(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'league',
+          'thresholdUnit',
+          'thresholdValue',
+          'stackMathEnabled',
+          'maxStackThreshold',
+          'minListingCount',
+          'chancePolicy',
+          'sharedUniquePolicy',
+          'safetyOverrides',
+          'customBaseOverrides',
+          'autoSyncEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'league',
+          'thresholdUnit',
+          'thresholdValue',
+          'stackMathEnabled',
+          'maxStackThreshold',
+          'minListingCount',
+          'chancePolicy',
+          'sharedUniquePolicy',
+          'safetyOverrides',
+          'customBaseOverrides',
+          'autoSyncEnabled',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isBoundedString(data.name, 1, 80)
+        && isBoundedString(data.league, 1, 80)
+        && data.thresholdUnit in ['exalted', 'chaos', 'divine']
+        && data.thresholdValue is number && data.thresholdValue >= 0.01 && data.thresholdValue <= 10000
+        && data.stackMathEnabled is bool
+        && data.maxStackThreshold is number && data.maxStackThreshold >= 2 && data.maxStackThreshold <= 20
+        && data.minListingCount is number && data.minListingCount >= 0 && data.minListingCount <= 100
+        && data.chancePolicy in ['balanced', 'strict_ev', 'jackpot']
+        && data.sharedUniquePolicy in ['any_chase', 'high_only', 'hide_ambiguous']
+        && isValidSafetyOverrides(data.safetyOverrides)
+        && data.customBaseOverrides is map && data.customBaseOverrides.size() <= 100
+        && data.autoSyncEnabled is bool
+        && isIsoTimestampString(data.createdAt)
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidFilterHistory(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'configId',
+          'league',
+          'thresholdLabel',
+          'shownCount',
+          'hiddenCount',
+          'syncMethod',
+          'poeFilterId',
+          'validationPassed',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'configId',
+          'league',
+          'thresholdLabel',
+          'shownCount',
+          'hiddenCount',
+          'syncMethod',
+          'poeFilterId',
+          'validationPassed',
+          'createdAt'
+        ])
+        && isBoundedString(data.ownerId, 1, 128)
+        && isBoundedString(data.configId, 1, 128)
+        && isBoundedString(data.league, 1, 80)
+        && isBoundedString(data.thresholdLabel, 1, 48)
+        && data.shownCount is number && data.shownCount >= 0 && data.shownCount <= 50000
+        && data.hiddenCount is number && data.hiddenCount >= 0 && data.hiddenCount <= 50000
+        && data.syncMethod in ['copy', 'download', 'oauth']
+        && isBoundedString(data.poeFilterId, 0, 128)
+        && data.validationPassed is bool
+        && isIsoTimestampString(data.createdAt);
+    }
+
+    match /marketSnapshots/{snapshotId} {
+      allow read, write: if false;
+    }
+
+    match /oauthConnections/{userId} {
+      allow read, write: if false;
+    }
+
+    match /filterConfigs/{configId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidFilterConfig(request.resource.data);
+      allow update: if isDocOwner()
+        && isValidFilterConfig(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /filterHistory/{entryId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidFilterHistory(request.resource.data);
+      allow update: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "studied-caster-jtpdm",
+    "production": "studied-caster-jtpdm"
+  }
+}

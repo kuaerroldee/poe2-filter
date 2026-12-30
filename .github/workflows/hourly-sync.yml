@@ -1,0 +1,23 @@
+name: Hourly PoE2 Market Refresh & Sync
+
+on:
+  schedule:
+    - cron: '12 * * * *'
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger live market refresh and OAuth auto-sync
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Set repository variable APP_URL and secret CRON_SECRET to enable hourly sync."
+            exit 0
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "X-Cron-Secret: ${CRON_SECRET}" \
+            "${APP_URL%/}/api/cron/refresh"

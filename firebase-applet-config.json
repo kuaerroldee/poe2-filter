@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyCOFRq74QaM_41Lyoh6rloioWUP3Dxre4g",
+  "appId": "1:140565002944:web:76d4c8735d7850724b4b25",
+  "authDomain": "studied-caster-jtpdm.firebaseapp.com",
+  "messagingSenderId": "140565002944",
+  "projectId": "studied-caster-jtpdm",
+  "projectNumber": "140565002944",
+  "storageBucket": "studied-caster-jtpdm.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "poe2-filter-db"
+}
