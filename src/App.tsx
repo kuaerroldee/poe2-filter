@@ -22,6 +22,7 @@ import { DEFAULT_CONFIG } from '../shared/catalog.js';
 import { evaluateMarket } from '../shared/evaluator.js';
 import { generatePs5Filter } from '../shared/filterGenerator.js';
 import { validatePs5Filter } from '../shared/filterValidator.js';
+import { computeSyncStatus, createSyncBaseline } from '../shared/marketDiff.js';
 import {
   OperationType,
   auth,
@@ -38,6 +39,8 @@ import type {
   MarketDiff,
   MarketSnapshot,
   OAuthStatus,
+  SyncBaseline,
+  SyncStatus,
 } from './types';
 import { PlaybookTab } from './components/PlaybookTab';
 import { SimulatorTab } from './components/SimulatorTab';
@@ -45,6 +48,53 @@ import { ChangesTab } from './components/ChangesTab';
 import { SyncTab } from './components/SyncTab';
 
 type TabId = 'playbook' | 'simulator' | 'changes' | 'sync';
+
+const SYNC_BASELINE_STORAGE_KEY = 'poe2_ps5_sync_baseline_v1';
+const POE_EDIT_URL_STORAGE_KEY = 'poe2_poe_filter_url_v1';
+
+async function copyTextReliably(text: string): Promise<void> {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fallback below for restrictive mobile browsers/webviews
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  const ok = document.execCommand('copy');
+  document.body.removeChild(ta);
+  if (!ok) {
+    throw new Error('Clipboard access was blocked — use Download .filter instead.');
+  }
+}
+
+function loadStoredBaseline(): SyncBaseline | null {
+  try {
+    const raw = window.localStorage.getItem(SYNC_BASELINE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.syncedAt ? (parsed as SyncBaseline) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadStoredPoeUrl(): string {
+  try {
+    return window.localStorage.getItem(POE_EDIT_URL_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 const TABS: { id: TabId; label: string; icon: typeof Compass }[] = [
   { id: 'playbook', label: 'What Dropped?', icon: Compass },
@@ -78,6 +128,9 @@ export default function App() {
   const [savedConfigs, setSavedConfigs] = useState<FilterConfig[]>([]);
   const [history, setHistory] = useState<FilterHistoryEntry[]>([]);
   const [saving, setSaving] = useState(false);
+
+  const [syncBaseline, setSyncBaseline] = useState<SyncBaseline | null>(loadStoredBaseline);
+  const [poeEditUrlInput, setPoeEditUrlInput] = useState<string>(loadStoredPoeUrl);
 
   const [oauthStatus, setOauthStatus] = useState<OAuthStatus | null>(null);
   const [poeFilters, setPoeFilters] = useState<{ id: string; filter_name: string; version?: string }[]>([]);
@@ -253,6 +306,38 @@ export default function App() {
   const evaluation = useMemo(() => evaluateMarket(snapshot, config), [snapshot, config]);
   const filterText = useMemo(() => generatePs5Filter(evaluation, config), [evaluation, config]);
   const validation = useMemo(() => validatePs5Filter(filterText), [filterText]);
+  const syncStatus = useMemo(
+    () => computeSyncStatus(evaluation, filterText, syncBaseline) as SyncStatus,
+    [evaluation, filterText, syncBaseline]
+  );
+
+  const persistBaseline = useCallback(
+    (method: 'copy' | 'download' | 'manual') => {
+      if (!snapshot) return;
+      const next = createSyncBaseline(evaluation, filterText, method) as SyncBaseline;
+      setSyncBaseline(next);
+      try {
+        window.localStorage.setItem(SYNC_BASELINE_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota failures
+      }
+    },
+    [evaluation, filterText, snapshot]
+  );
+
+  const handlePoeEditUrlChange = useCallback((val: string) => {
+    setPoeEditUrlInput(val);
+    try {
+      window.localStorage.setItem(POE_EDIT_URL_STORAGE_KEY, val);
+    } catch {
+      // ignore storage quota failures
+    }
+  }, []);
+
+  const handleMarkSynced = useCallback(() => {
+    persistBaseline('manual');
+    setNotice({ kind: 'success', text: 'Marked current PS5 filter as synced. Future price shifts will compare against now.' });
+  }, [persistBaseline]);
 
   const handleSignIn = async (): Promise<User | null> => {
     setAuthError(null);
@@ -334,10 +419,15 @@ export default function App() {
   };
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(filterText);
-    setNotice({ kind: 'success', text: 'Copied console-safe .filter! Paste it on pathofexile.com and refresh on PS5.' });
-    if (auth.currentUser) {
-      await logHistory('copy');
+    try {
+      await copyTextReliably(filterText);
+      persistBaseline('copy');
+      setNotice({ kind: 'success', text: 'Copied chunked PS5 .filter and saved your sync baseline! Paste on pathofexile.com and hit Refresh on PS5.' });
+      if (auth.currentUser) {
+        await logHistory('copy');
+      }
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to copy to clipboard.' });
     }
   };
 
@@ -349,6 +439,7 @@ export default function App() {
     a.download = `poe2-profit-${config.thresholdValue}${config.thresholdUnit.slice(0, 2)}-ps5.filter`;
     a.click();
     URL.revokeObjectURL(url);
+    persistBaseline('download');
     if (auth.currentUser) {
       await logHistory('download');
     }
@@ -507,13 +598,37 @@ export default function App() {
           <span>1 Chaos ≈ <strong>{rates.exaltedPerChaos.toFixed(1)} ex</strong></span>
           <span>Cutoff: <strong>{evaluation.thresholdLabel}</strong></span>
         </div>
-        <span>
-          {snapshot
-            ? `Updated ${new Date(snapshot.fetchedAt).toLocaleTimeString()} · ${snapshot.source}`
-            : loadingMarket
-              ? 'Loading live prices…'
-              : 'No snapshot loaded'}
-        </span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
+          {snapshot ? (
+            <button
+              type="button"
+              className={`sync-pill ${
+                syncStatus.state === 'up_to_date'
+                  ? 'sync-pill-ok'
+                  : syncStatus.state === 'update_recommended'
+                    ? 'sync-pill-warn'
+                    : ''
+              }`}
+              onClick={() => selectTab('sync')}
+              title={syncStatus.summary}
+            >
+              {syncStatus.state === 'up_to_date'
+                ? 'PS5 Up to Date'
+                : syncStatus.state === 'update_recommended'
+                  ? `PS5 Sync Needed${syncStatus.entered.length + syncStatus.exited.length > 0 ? ` (${syncStatus.entered.length + syncStatus.exited.length})` : ''}`
+                  : syncStatus.state === 'minor_shift'
+                    ? 'Minor PS5 Update'
+                    : 'Not Synced Yet'}
+            </button>
+          ) : null}
+          <span>
+            {snapshot
+              ? `Updated ${new Date(snapshot.fetchedAt).toLocaleTimeString()} · ${snapshot.source}`
+              : loadingMarket
+                ? 'Loading live prices…'
+                : 'No snapshot loaded'}
+          </span>
+        </div>
       </div>
 
       {authError ? (
@@ -558,6 +673,7 @@ export default function App() {
       <div className="tablist" role="tablist" aria-label="PoE 2 profit filter views">
         {TABS.map((t, idx) => {
           const Icon = t.icon;
+          const showAlertDot = t.id === 'sync' && Boolean(snapshot) && syncStatus.state === 'update_recommended';
           return (
             <button
               key={t.id}
@@ -572,6 +688,7 @@ export default function App() {
             >
               <Icon size={16} aria-hidden="true" />
               {t.label}
+              {showAlertDot ? <span className="tab-dot" aria-label="Update recommended" /> : null}
             </button>
           );
         })}
@@ -618,6 +735,12 @@ export default function App() {
           <SyncTab
             filterText={filterText}
             validation={validation}
+            syncStatus={syncStatus}
+            hasSnapshot={Boolean(snapshot)}
+            rates={rates}
+            poeEditUrlInput={poeEditUrlInput}
+            onPoeEditUrlChange={handlePoeEditUrlChange}
+            onMarkSynced={handleMarkSynced}
             oauthStatus={oauthStatus}
             signedIn={Boolean(user)}
             poeFilters={poeFilters}

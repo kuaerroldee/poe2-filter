@@ -789,6 +789,87 @@ dialog::backdrop {
   font-size: 0.9rem;
 }
 
+/* PS5 Sync status pills & drift list */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.sync-pill:hover {
+  border-color: var(--accent);
+}
+
+.sync-pill-ok {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.sync-pill-warn {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.tab-dot {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background-color: var(--warning);
+  flex: none;
+}
+
+.sync-drift-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.sync-drift-box {
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+}
+
+.sync-drift-list {
+  list-style: none;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  font-size: 0.82rem;
+}
+
+.sync-drift-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.oauth-collapsed-summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
 @media (max-width: 600px) {
   .topbar {
     align-items: flex-start;

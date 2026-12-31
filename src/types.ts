@@ -111,6 +111,7 @@ export interface ValidationResult {
   stats: {
     lineCount: number;
     byteSize: number;
+    maxLineLength?: number;
     showBlocks: number;
     hideBlocks: number;
     hasCatchAllHide: boolean;
@@ -138,4 +139,31 @@ export interface MarketDiff {
   demoted: any[];
   topGainers: any[];
   topLosers: any[];
+}
+
+export interface SyncBaseline {
+  syncedAt: string;
+  method: 'copy' | 'download' | 'manual';
+  league: string;
+  thresholdLabel: string;
+  cutoffExalted: number;
+  filterHash: string;
+  shownCount: number;
+  hiddenCount: number;
+  items: Record<string, { name: string; shown: boolean; tier: string; ex: number; category: string; actionGroup: string }>;
+}
+
+export interface SyncStatus {
+  state: 'never_synced' | 'up_to_date' | 'minor_shift' | 'update_recommended';
+  headline: string;
+  summary: string;
+  rulesChanged: boolean;
+  leagueChanged: boolean;
+  cutoffChanged: boolean;
+  syncedAt: string | null;
+  lastThresholdLabel: string | null;
+  lastLeague: string | null;
+  entered: { id: string; name: string; category: string; actionGroup: string; prevEx: number; curEx: number; pctChange: number }[];
+  exited: { id: string; name: string; category: string; actionGroup: string; prevEx: number; curEx: number; pctChange: number }[];
+  tierShifted: { id: string; name: string; category: string; prevTier: string; curTier: string; prevEx: number; curEx: number; pctChange: number }[];
 }

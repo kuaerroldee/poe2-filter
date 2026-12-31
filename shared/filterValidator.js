@@ -52,10 +52,18 @@ export function validatePs5Filter(text) {
   let hasCatchAllHide = false;
   let lastBlockHasConditions = false;
   let currentBlockIsHide = false;
+  let maxLineLength = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
     const raw = lines[i];
+    if (raw.length > maxLineLength) maxLineLength = raw.length;
+    if (raw.length > 1500) {
+      warnings.push({
+        line: lineNo,
+        message: `Long rule line (${raw.length} chars) may wrap or clip during copy-paste.`,
+      });
+    }
     const hashIdx = raw.indexOf('#');
     const clean = (hashIdx >= 0 ? raw.slice(0, hashIdx) : raw).trim();
     if (!clean) continue;
@@ -165,6 +173,7 @@ export function validatePs5Filter(text) {
     stats: {
       lineCount: lines.length,
       byteSize: new TextEncoder().encode(String(text || '')).length,
+      maxLineLength,
       showBlocks,
       hideBlocks,
       hasCatchAllHide,

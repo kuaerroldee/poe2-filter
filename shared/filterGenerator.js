@@ -9,8 +9,41 @@ function q(str) {
   return `"${String(str).replace(/"/g, '')}"`;
 }
 
+function sanitizeComment(str) {
+  return String(str || '')
+    .replace(/[—–]/g, '-')
+    .replace(/≈/g, '~')
+    .replace(/→/g, '->')
+    .replace(/×/g, 'x')
+    .replace(/[^\x20-\x7E]/g, '')
+    .trim();
+}
+
 function qList(arr) {
   return [...new Set(arr)].sort((a, b) => a.localeCompare(b)).map(q).join(' ');
+}
+
+function chunkItems(arr, maxItems = 24, maxChars = 860) {
+  const sorted = [...new Set(arr)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  if (sorted.length === 0) return [];
+  const chunks = [];
+  let current = [];
+  let currentLen = 14; // "\tBaseType == "
+
+  for (const item of sorted) {
+    const quoted = q(item);
+    const addedLen = quoted.length + (current.length > 0 ? 1 : 0);
+    if (current.length > 0 && (current.length >= maxItems || currentLen + addedLen > maxChars)) {
+      chunks.push(current);
+      current = [item];
+      currentLen = 14 + quoted.length;
+    } else {
+      current.push(item);
+      currentLen += addedLen;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
 }
 
 function styleBlock(preset) {
@@ -34,28 +67,42 @@ function styleBlock(preset) {
 
 function rule(comment, conditions, preset) {
   return [
-    `Show # ${comment}`,
+    `Show # ${sanitizeComment(comment)}`,
     ...conditions.map((c) => `\t${c}`),
     ...styleBlock(preset),
     '',
   ].join('\n');
 }
 
+function emitBaseTypeRules(sections, commentBase, extraConditions, items, preset) {
+  const chunks = chunkItems(items);
+  chunks.forEach((chunk, idx) => {
+    const label = chunks.length > 1 ? `${commentBase} (${idx + 1}/${chunks.length})` : commentBase;
+    sections.push(
+      rule(
+        label,
+        [...extraConditions, `BaseType == ${chunk.map(q).join(' ')}`],
+        preset
+      )
+    );
+  });
+}
+
 export function generatePs5Filter(evaluation, config = {}) {
   const { league, thresholdLabel, filterBuckets, safety, rates } = evaluation;
   const generatedAt = new Date().toISOString();
-  const filterName = config.name || 'Wraeclast Profit Ledger (PS5)';
+  const filterName = sanitizeComment(config.name || 'Wraeclast Profit Ledger (PS5)');
 
   const sections = [];
   sections.push(
     [
       `# ==============================================================================`,
       `# ${filterName}`,
-      `# Game: Path of Exile 2 — ${POE2_VERSION}`,
-      `# League: ${league}`,
-      `# Minimum Cutoff: ${thresholdLabel} (~${evaluation.cutoffExalted.toFixed(1)} ex | 1 div ≈ ${(rates.exaltedPerDivine || 300).toFixed(0)} ex | 1 c ≈ ${(rates.exaltedPerChaos || 15).toFixed(1)} ex)`,
+      `# Game: Path of Exile 2 - ${POE2_VERSION}`,
+      `# League: ${sanitizeComment(league)}`,
+      `# Minimum Cutoff: ${sanitizeComment(thresholdLabel)} (~${evaluation.cutoffExalted.toFixed(1)} ex | 1 div ~ ${(rates.exaltedPerDivine || 300).toFixed(0)} ex | 1 c ~ ${(rates.exaltedPerChaos || 15).toFixed(1)} ex)`,
       `# Generated: ${generatedAt}`,
-      `# Platform: PS5 / Console-Safe (Single self-contained file, built-in sounds only)`,
+      `# Platform: PS5 / Console-Safe (Single self-contained file, chunked lines, built-in sounds only)`,
       `# ==============================================================================`,
       `# COLOR LEGEND (TV-Readable):`,
       `#   Gold / Red (Star/Circle)     = Raw Sell (Jackpot -> Cutoff)`,
@@ -97,17 +144,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   if (safety.showExceptional) {
     sections.push('# [[0200]] Exceptional Items (Over-Quality & Extra Sockets)');
     if (filterBuckets.chanceBases.length > 0) {
-      sections.push(
-        rule(
-          'Exceptional Chance Base (JACKPOT)',
-          [
-            'Corrupted False',
-            `Quality >= ${safety.minExceptionalQuality}`,
-            'Rarity Normal',
-            `BaseType == ${qList(filterBuckets.chanceBases.map((b) => b.baseType))}`,
-          ],
-          VISUAL_PRESETS.craft_high
-        )
+      emitBaseTypeRules(
+        sections,
+        'Exceptional Chance Base (JACKPOT)',
+        ['Corrupted False', `Quality >= ${safety.minExceptionalQuality}`, 'Rarity Normal'],
+        filterBuckets.chanceBases.map((b) => b.baseType),
+        VISUAL_PRESETS.craft_high
       );
     }
     sections.push(
@@ -150,16 +192,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   // 3. Orb of Chance Bases
   if (filterBuckets.chanceBases.length > 0) {
     sections.push('# [[0300]] Orb of Chance Bases (Normal White Only)');
-    sections.push(
-      rule(
-        'Chance Bases (Purple Star)',
-        [
-          'Rarity Normal',
-          'Corrupted False',
-          `BaseType == ${qList(filterBuckets.chanceBases.map((b) => b.baseType))}`,
-        ],
-        VISUAL_PRESETS.chance
-      )
+    emitBaseTypeRules(
+      sections,
+      'Chance Bases (Purple Star)',
+      ['Rarity Normal', 'Corrupted False'],
+      filterBuckets.chanceBases.map((b) => b.baseType),
+      VISUAL_PRESETS.chance
     );
   }
 
@@ -181,15 +219,12 @@ export function generatePs5Filter(evaluation, config = {}) {
       )
     );
     if (filterBuckets.vaalUniqueBases.length > 0) {
-      sections.push(
-        rule(
-          'Uniques with Live Corrupted Vaal Upside',
-          [
-            'Rarity Unique',
-            `BaseType == ${qList(filterBuckets.vaalUniqueBases.map((u) => u.baseType))}`,
-          ],
-          VISUAL_PRESETS.vaal
-        )
+      emitBaseTypeRules(
+        sections,
+        'Uniques with Live Corrupted Vaal Upside',
+        ['Rarity Unique'],
+        filterBuckets.vaalUniqueBases.map((u) => u.baseType),
+        VISUAL_PRESETS.vaal
       );
     }
   }
@@ -210,18 +245,12 @@ export function generatePs5Filter(evaluation, config = {}) {
         byIlvl.get(b.minIlvl).push(b.baseType);
       }
       for (const [ilvl, bases] of byIlvl.entries()) {
-        sections.push(
-          rule(
-            `${label} (ilvl ${ilvl}+)`,
-            [
-              'Rarity Normal',
-              'Corrupted False',
-              'Mirrored False',
-              `ItemLevel >= ${ilvl}`,
-              `BaseType == ${qList(bases)}`,
-            ],
-            preset
-          )
+        emitBaseTypeRules(
+          sections,
+          `${label} (ilvl ${ilvl}+)`,
+          ['Rarity Normal', 'Corrupted False', 'Mirrored False', `ItemLevel >= ${ilvl}`],
+          bases,
+          preset
         );
       }
     }
@@ -230,15 +259,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   // 6. Multi-Unique Shared Bases (Orange Moon)
   if (filterBuckets.uniqueMultiVerify.length > 0) {
     sections.push('# [[0600]] Shared-Base Unique Jackpots (Verify Outcome!)');
-    sections.push(
-      rule(
-        'Multi-Unique Shared Bases',
-        [
-          'Rarity Unique',
-          `BaseType == ${qList(filterBuckets.uniqueMultiVerify.map((u) => u.baseType))}`,
-        ],
-        VISUAL_PRESETS.verify_unique
-      )
+    emitBaseTypeRules(
+      sections,
+      'Multi-Unique Shared Bases',
+      ['Rarity Unique'],
+      filterBuckets.uniqueMultiVerify.map((u) => u.baseType),
+      VISUAL_PRESETS.verify_unique
     );
   }
 
@@ -247,12 +273,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   for (const tierKey of ['jackpot', 'high', 'mid', 'cutoff']) {
     const list = filterBuckets.uniqueSingleByTier[tierKey];
     if (list.length > 0) {
-      sections.push(
-        rule(
-          `Uniques — ${tierKey.toUpperCase()}`,
-          ['Rarity Unique', `BaseType == ${qList(list)}`],
-          VISUAL_PRESETS[tierKey]
-        )
+      emitBaseTypeRules(
+        sections,
+        `Uniques - ${tierKey.toUpperCase()}`,
+        ['Rarity Unique'],
+        list,
+        VISUAL_PRESETS[tierKey]
       );
     }
   }
@@ -262,12 +288,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   for (const tierKey of ['jackpot', 'high', 'mid', 'cutoff']) {
     const list = filterBuckets.rawExchangeByTier[tierKey];
     if (list.length > 0) {
-      sections.push(
-        rule(
-          `Exchange — ${tierKey.toUpperCase()}`,
-          [`BaseType == ${qList(list)}`],
-          VISUAL_PRESETS[tierKey]
-        )
+      emitBaseTypeRules(
+        sections,
+        `Exchange - ${tierKey.toUpperCase()}`,
+        [],
+        list,
+        VISUAL_PRESETS[tierKey]
       );
     }
   }
@@ -282,12 +308,12 @@ export function generatePs5Filter(evaluation, config = {}) {
     }
     const sortedStacks = [...byStack.keys()].sort((a, b) => a - b);
     for (const minStack of sortedStacks) {
-      sections.push(
-        rule(
-          `Bulk stack >= ${minStack} clears cutoff`,
-          [`StackSize >= ${minStack}`, `BaseType == ${qList(byStack.get(minStack))}`],
-          VISUAL_PRESETS.cutoff
-        )
+      emitBaseTypeRules(
+        sections,
+        `Bulk stack >= ${minStack} clears cutoff`,
+        [`StackSize >= ${minStack}`],
+        byStack.get(minStack),
+        VISUAL_PRESETS.cutoff
       );
     }
   }
@@ -309,12 +335,12 @@ export function generatePs5Filter(evaluation, config = {}) {
   for (const tierKey of ['jackpot', 'high', 'mid', 'cutoff']) {
     const list = filterBuckets.tabletByTier[tierKey];
     if (list.length > 0) {
-      sections.push(
-        rule(
-          `High-Value Precursor Tablets — ${tierKey.toUpperCase()}`,
-          ['Class == "Tablet"', `BaseType == ${qList(list)}`],
-          VISUAL_PRESETS[tierKey]
-        )
+      emitBaseTypeRules(
+        sections,
+        `High-Value Precursor Tablets - ${tierKey.toUpperCase()}`,
+        ['Class == "Tablet"'],
+        list,
+        VISUAL_PRESETS[tierKey]
       );
     }
   }

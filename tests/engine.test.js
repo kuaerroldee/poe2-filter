@@ -3,7 +3,13 @@ import { DEFAULT_CONFIG } from '../shared/catalog.js';
 import { evaluateMarket, thresholdToExalted } from '../shared/evaluator.js';
 import { generatePs5Filter } from '../shared/filterGenerator.js';
 import { validatePs5Filter } from '../shared/filterValidator.js';
-import { computeMarketDiff } from '../shared/marketDiff.js';
+import {
+  computeMarketDiff,
+  computeSyncStatus,
+  createSyncBaseline,
+  hashFilterRules,
+  normalizePoeFilterEditUrl,
+} from '../shared/marketDiff.js';
 import { extractNinjaRates, primaryToExalted } from '../server/marketFetcher.js';
 
 const MOCK_SNAPSHOT = {
@@ -216,9 +222,34 @@ describe('PS5 filter generator & validator', () => {
     expect(result.valid).toBe(false);
     expect(result.errors.length).toBeGreaterThanOrEqual(5);
   });
+  it('chunks large BaseType lists under 900 chars for glitch-free mobile copy-paste', () => {
+    const manyItems = Array.from({ length: 65 }, (_, idx) => ({
+      id: `item-${idx}`,
+      name: `Synthetic High Value Omen Number ${String(idx).padStart(2, '0')}`,
+      category: 'Ritual',
+      exaltedValue: 500,
+      volumeExalted: 1000,
+      sparkline: 0,
+    }));
+    const bigSnap = {
+      ...MOCK_SNAPSHOT,
+      exchangeItems: [...MOCK_SNAPSHOT.exchangeItems, ...manyItems],
+    };
+    const ev = evaluateMarket(bigSnap, DEFAULT_CONFIG);
+    const filterText = generatePs5Filter(ev, DEFAULT_CONFIG);
+    const validation = validatePs5Filter(filterText);
+
+    expect(validation.valid).toBe(true);
+    expect(validation.warnings).toEqual([]);
+    expect(validation.stats.maxLineLength).toBeLessThanOrEqual(900);
+    // Ensure every synthetic item is still included across the chunked blocks
+    for (const item of manyItems) {
+      expect(filterText).toContain(`"${item.name}"`);
+    }
+  });
 });
 
-describe('market diff', () => {
+describe('market diff & PS5 sync drift tracker', () => {
   it('detects items crossing above or below cutoff between snapshots', () => {
     const prev = {
       ...MOCK_SNAPSHOT,
@@ -229,5 +260,60 @@ describe('market diff', () => {
     const diff = computeMarketDiff(MOCK_SNAPSHOT, prev, { ...DEFAULT_CONFIG, thresholdUnit: 'exalted', thresholdValue: 10, stackMathEnabled: false });
     expect(diff.hasBaseline).toBe(true);
     expect(diff.promoted.some((p) => p.name === 'Orb of Chance')).toBe(true);
+  });
+
+  it('hashes filter rules ignoring timestamp comments and detects PS5 sync drift', () => {
+    const cfg = { ...DEFAULT_CONFIG, thresholdUnit: 'exalted', thresholdValue: 10, stackMathEnabled: false };
+    const ev1 = evaluateMarket(MOCK_SNAPSHOT, cfg);
+    const f1 = generatePs5Filter(ev1, cfg);
+    const f1LaterTimestamp = f1.replace(/# Generated: .+/, '# Generated: 2099-01-01T00:00:00.000Z');
+    expect(hashFilterRules(f1)).toBe(hashFilterRules(f1LaterTimestamp));
+
+    expect(computeSyncStatus(ev1, f1, null).state).toBe('never_synced');
+
+    const baseline = createSyncBaseline(ev1, f1, 'copy');
+    const sameStatus = computeSyncStatus(ev1, f1LaterTimestamp, baseline);
+    expect(sameStatus.state).toBe('up_to_date');
+    expect(sameStatus.entered).toEqual([]);
+    expect(sameStatus.exited).toEqual([]);
+
+    // Now push Orb of Alchemy above the 10 ex cutoff -> should recommend PS5 sync
+    const shiftedSnap = {
+      ...MOCK_SNAPSHOT,
+      exchangeItems: MOCK_SNAPSHOT.exchangeItems.map((i) =>
+        i.name === 'Orb of Alchemy' ? { ...i, exaltedValue: 18 } : i
+      ),
+    };
+    const ev2 = evaluateMarket(shiftedSnap, cfg);
+    const f2 = generatePs5Filter(ev2, cfg);
+    const shiftedStatus = computeSyncStatus(ev2, f2, baseline);
+    expect(shiftedStatus.state).toBe('update_recommended');
+    expect(shiftedStatus.entered.some((i) => i.name === 'Orb of Alchemy')).toBe(true);
+  });
+
+  it('normalizes pathofexile.com filter URLs and bare codes safely', () => {
+    expect(normalizePoeFilterEditUrl('')).toMatchObject({
+      url: 'https://www.pathofexile.com/account/view-profile/item-filters',
+      isDirectEdit: false,
+      valid: true,
+    });
+    expect(normalizePoeFilterEditUrl('82AA3yTE')).toMatchObject({
+      url: 'https://www.pathofexile.com/item-filter/82AA3yTE/edit',
+      isDirectEdit: true,
+      valid: true,
+      filterCode: '82AA3yTE',
+    });
+    expect(normalizePoeFilterEditUrl('https://www.pathofexile.com/item-filter/82AA3yTE')).toMatchObject({
+      url: 'https://www.pathofexile.com/item-filter/82AA3yTE/edit',
+      isDirectEdit: true,
+      valid: true,
+    });
+    expect(normalizePoeFilterEditUrl('pathofexile.com/item-filter/82AA3yTE/edit')).toMatchObject({
+      url: 'https://www.pathofexile.com/item-filter/82AA3yTE/edit',
+      isDirectEdit: true,
+      valid: true,
+    });
+    expect(normalizePoeFilterEditUrl('javascript:alert(1)').valid).toBe(false);
+    expect(normalizePoeFilterEditUrl('https://evil.example.com/item-filter/82AA3yTE').valid).toBe(false);
   });
 });
