@@ -247,6 +247,64 @@ describe('PS5 filter generator & validator', () => {
       expect(filterText).toContain(`"${item.name}"`);
     }
   });
+
+  it('supports Always-Show pinned items like Breach and Simulacrum Splinters with optional Min Stack', () => {
+    const snapWithSplinters = {
+      ...MOCK_SNAPSHOT,
+      exchangeItems: [
+        ...MOCK_SNAPSHOT.exchangeItems,
+        { id: 'breach-splinter', name: 'Breach Splinter', category: 'Breach', exaltedValue: 0.84, volumeExalted: 5000, sparkline: 0 },
+        { id: 'sim-splinter', name: 'Simulacrum Splinter', category: 'Fragments', exaltedValue: 3.5, volumeExalted: 5000, sparkline: 1.2 },
+      ],
+    };
+
+    const baseCfg = {
+      ...DEFAULT_CONFIG,
+      thresholdUnit: 'exalted',
+      thresholdValue: 10,
+      stackMathEnabled: false,
+      customBaseOverrides: {},
+    };
+    const baseEv = evaluateMarket(snapWithSplinters, baseCfg);
+    const baseFilter = generatePs5Filter(baseEv, baseCfg);
+    expect(baseEv.playbookItems.find((i) => i.name === 'Breach Splinter')?.shown).toBe(false);
+    expect(baseEv.playbookItems.find((i) => i.name === 'Simulacrum Splinter')?.shown).toBe(false);
+
+    const pinnedCfg = {
+      ...baseCfg,
+      customBaseOverrides: {
+        'pin:Breach Splinter': 1,
+        'pin:Simulacrum Splinter': 3,
+        'pin:Scroll of Wisdom': 1,
+        'pin:Divine Orb': 1,
+      },
+    };
+    const pinnedEv = evaluateMarket(snapWithSplinters, pinnedCfg);
+    const pinnedFilter = generatePs5Filter(pinnedEv, pinnedCfg);
+    const validation = validatePs5Filter(pinnedFilter);
+
+    expect(validation.valid).toBe(true);
+    expect(validation.warnings).toEqual([]);
+
+    // Pinned sub-threshold items are shown in Playbook + Section 0850 before Catch-All Hide
+    expect(pinnedEv.playbookItems.find((i) => i.name === 'Breach Splinter')?.shown).toBe(true);
+    expect(pinnedEv.playbookItems.find((i) => i.name === 'Breach Splinter')?.isPinned).toBe(true);
+    expect(pinnedEv.playbookItems.find((i) => i.name === 'Simulacrum Splinter')?.shown).toBe(true);
+    expect(pinnedEv.playbookItems.find((i) => i.baseType === 'Scroll of Wisdom')?.shown).toBe(true);
+
+    expect(pinnedFilter).toContain('# [[0850]] Custom Always-Show Pinned Items');
+    expect(pinnedFilter).toContain('BaseType == "Breach Splinter" "Divine Orb" "Scroll of Wisdom"');
+    expect(pinnedFilter).toContain('StackSize >= 3\n\tBaseType == "Simulacrum Splinter"');
+    // Section 0800 (Jackpot Divine Orb) must still appear before Section 0850 so Jackpot styling wins
+    expect(pinnedFilter.indexOf('# [[0800]]')).toBeLessThan(pinnedFilter.indexOf('# [[0850]]'));
+    expect(pinnedFilter.indexOf('# [[0850]]')).toBeLessThan(pinnedFilter.indexOf('# [[9900]]'));
+
+    // Sync tracker detects newly pinned items as update_recommended
+    const baseline = createSyncBaseline(baseEv, baseFilter, 'copy');
+    const syncStatus = computeSyncStatus(pinnedEv, pinnedFilter, baseline);
+    expect(syncStatus.state).toBe('update_recommended');
+    expect(syncStatus.entered.some((i) => i.name === 'Breach Splinter')).toBe(true);
+  });
 });
 
 describe('market diff & PS5 sync drift tracker', () => {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ExternalLink, Search, AlertTriangle } from 'lucide-react';
+import { ExternalLink, Search, AlertTriangle, Pin } from 'lucide-react';
 import { ACTION_GROUPS } from '../../shared/catalog.js';
 import { formatPriceCompact } from '../../shared/evaluator.js';
 import type { PlaybookItem } from '../types';
@@ -9,12 +9,22 @@ interface Props {
   items: PlaybookItem[];
   byActionGroup: Record<string, number>;
   rates: { exaltedPerDivine: number; exaltedPerChaos: number };
+  customBaseOverrides: Record<string, number>;
+  onTogglePin: (baseType: string, minStack?: number) => void;
 }
 
-export function PlaybookTab({ items, byActionGroup, rates }: Props) {
+export function PlaybookTab({ items, byActionGroup, rates, customBaseOverrides, onTogglePin }: Props) {
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [showHidden, setShowHidden] = useState(false);
+
+  const pinnedLowerSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const k of Object.keys(customBaseOverrides || {})) {
+      if (k.startsWith('pin:')) s.add(k.slice(4).trim().toLowerCase());
+    }
+    return s;
+  }, [customBaseOverrides]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -178,16 +188,33 @@ export function PlaybookTab({ items, byActionGroup, rates }: Props) {
 
                   <div className="card-foot">
                     <span className={`status-tag ${item.shown ? 'status-shown' : 'status-hidden'}`}>
-                      {item.shown ? (groupInfo?.shortLabel || 'Shown') : 'Hidden'}
+                      {item.shown ? (item.isPinned ? 'Pinned · Shown' : (groupInfo?.shortLabel || 'Shown')) : 'Hidden'}
                     </span>
-                    <a
-                      href={item.tradeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 500 }}
-                    >
-                      Check Trade <ExternalLink size={13} aria-hidden="true" />
-                    </a>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem' }}>
+                      {!item.id.startsWith('rule-') && item.category !== 'UncutGems' ? (
+                        <button
+                          type="button"
+                          className={`pin-btn-inline${pinnedLowerSet.has(item.baseType.toLowerCase()) ? ' is-pinned' : ''}`}
+                          onClick={() => onTogglePin(item.baseType)}
+                          title={
+                            pinnedLowerSet.has(item.baseType.toLowerCase())
+                              ? `Remove ${item.baseType} from Always-Show pinned items`
+                              : `Always show ${item.baseType} on your PS5 filter regardless of cutoff`
+                          }
+                        >
+                          <Pin size={12} aria-hidden="true" />
+                          {pinnedLowerSet.has(item.baseType.toLowerCase()) ? 'Pinned' : 'Always Show'}
+                        </button>
+                      ) : null}
+                      <a
+                        href={item.tradeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 500 }}
+                      >
+                        Check Trade <ExternalLink size={13} aria-hidden="true" />
+                      </a>
+                    </div>
                   </div>
                 </article>
               );

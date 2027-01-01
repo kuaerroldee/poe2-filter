@@ -121,6 +121,21 @@ export function evaluateMarket(snapshot, config) {
   };
   const customBaseOverrides = config.customBaseOverrides || {};
 
+  // Parse user-pinned Always-Show items stored as "pin:<BaseType>": minStack (1 = always show any drop)
+  const pinnedItems = [];
+  const pinnedMap = new Map();
+  for (const [k, rawVal] of Object.entries(customBaseOverrides)) {
+    if (!k.startsWith('pin:')) continue;
+    const baseType = k.slice(4).trim();
+    if (!baseType) continue;
+    const minStack = Math.max(1, Math.min(100, Math.floor(Number(rawVal) || 1)));
+    const entry = { baseType, minStack };
+    pinnedItems.push(entry);
+    pinnedMap.set(baseType.toLowerCase(), entry);
+  }
+  pinnedItems.sort((a, b) => a.baseType.localeCompare(b.baseType));
+  const matchedPinnedKeys = new Set();
+
   const exchangeItems = Array.isArray(snapshot?.exchangeItems) ? snapshot.exchangeItems : [];
   const uniqueItems = Array.isArray(snapshot?.uniqueItems) ? snapshot.uniqueItems : [];
   const tabletItems = Array.isArray(snapshot?.tabletItems) ? snapshot.tabletItems : [];
@@ -139,6 +154,7 @@ export function evaluateMarket(snapshot, config) {
     chanceBases: [], // { baseType, tier, evEx, jackpotEx, rawEx }
     craftingBases: [], // { baseType, itemClass, minIlvl, exaltValue, tier }
     tabletByTier: { jackpot: [], high: [], mid: [], cutoff: [] },
+    pinnedItems, // { baseType, minStack }
   };
 
   let shownCount = 0;
@@ -162,7 +178,6 @@ export function evaluateMarket(snapshot, config) {
       if (shown) shownCount++;
       else hiddenCount++;
 
-      const tier = ex >= cutoffEx ? tierFromValue(ex, cutoffEx) : 'safety_gem';
       const isLv20 = gemLevel >= 20;
       playbookItems.push({
         id: `ex-${item.id || item.name}`,
@@ -193,6 +208,9 @@ export function evaluateMarket(snapshot, config) {
       continue;
     }
 
+    const pinEntry = pinnedMap.get(item.name.toLowerCase()) || null;
+    if (pinEntry) matchedPinnedKeys.add(item.name.toLowerCase());
+
     const meetsSingle = ex >= cutoffEx && !lowConfidence;
     let minStack = 1;
     let meetsStack = false;
@@ -204,14 +222,19 @@ export function evaluateMarket(snapshot, config) {
       }
     }
 
-    const shown = meetsSingle || meetsStack;
+    const pinnedActive = Boolean(pinEntry);
+    if (pinnedActive && !meetsSingle) {
+      minStack = meetsStack ? Math.min(minStack, pinEntry.minStack) : pinEntry.minStack;
+    }
+
+    const shown = meetsSingle || meetsStack || pinnedActive;
     if (shown) shownCount++;
     else hiddenCount++;
 
-    const tier = meetsSingle ? tierFromValue(ex, cutoffEx) : 'cutoff';
+    const tier = meetsSingle ? tierFromValue(ex, cutoffEx) : pinnedActive ? 'pinned' : 'cutoff';
     if (meetsSingle) {
       filterBuckets.rawExchangeByTier[tier].push(item.name);
-    } else if (meetsStack) {
+    } else if (meetsStack && (!pinnedActive || pinEntry.minStack > minStack)) {
       filterBuckets.stackExchangeRules.push({
         name: item.name,
         baseClass: getCategoryFilterClass(item.category),
@@ -221,28 +244,35 @@ export function evaluateMarket(snapshot, config) {
       });
     }
 
+    const beforeSell = getCurrencyBeforeSell(item);
     playbookItems.push({
       id: `ex-${item.id || item.name}`,
       name: item.name,
       baseType: item.name,
       category: item.category,
-      actionGroup: 'raw_sell',
-      tier: meetsSingle ? tier : meetsStack ? 'stack' : 'hidden',
+      actionGroup: !meetsSingle && pinnedActive ? 'safety' : 'raw_sell',
+      tier: meetsSingle ? tier : pinnedActive ? 'pinned' : meetsStack ? 'stack' : 'hidden',
       shown,
+      isPinned: pinnedActive,
+      pinMinStack: pinEntry?.minStack,
       icon: item.icon || null,
       ...vals,
       sparkline: item.sparkline || null,
       volumeExalted: volumeEx,
       lowConfidence,
       minStack,
-      whyValuable: meetsStack
-        ? `Low per-unit value (${formatPriceCompact(ex, rates)}), so hidden individually — shown in stacks of ${minStack}+ (${formatPriceCompact(ex * minStack, rates)} total).`
-        : lowConfidence
-          ? `Low trade volume spike (${formatPriceCompact(ex, rates)}). Guarded against price-fixing.`
-          : `Liquid ${item.category} drop priced at ${formatPriceCompact(ex, rates)} on the live market.`,
-      beforeYouSell: getCurrencyBeforeSell(item),
+      whyValuable: pinnedActive && !meetsSingle
+        ? `Pinned Always-Show override (${pinEntry.minStack > 1 ? `stacks of ${pinEntry.minStack}+` : 'every drop'}) — live price ${formatPriceCompact(ex, rates)} each.`
+        : meetsStack
+          ? `Low per-unit value (${formatPriceCompact(ex, rates)}), so hidden individually — shown in stacks of ${minStack}+ (${formatPriceCompact(ex * minStack, rates)} total).`
+          : lowConfidence
+            ? `Low trade volume spike (${formatPriceCompact(ex, rates)}). Guarded against price-fixing.`
+            : `Liquid ${item.category} drop priced at ${formatPriceCompact(ex, rates)} on the live market.`,
+      beforeYouSell: pinnedActive
+        ? ['Pinned by you to always appear in your PS5 filter regardless of your currency cutoff.', ...beforeSell]
+        : beforeSell,
       tradeUrl: buildTrade2Url(league, item.name),
-      visual: visualForTier(tier),
+      visual: meetsSingle ? visualForTier(tier) : pinnedActive ? VISUAL_PRESETS.pinned : visualForTier(tier),
     });
   }
 
@@ -536,6 +566,30 @@ export function evaluateMarket(snapshot, config) {
       ],
       tradeUrl: buildTrade2Url(league, base.baseType, 'normal'),
       visual: base.tier === 'S' ? VISUAL_PRESETS.craft_high : VISUAL_PRESETS.craft_std,
+    });
+  }
+
+  // 5b. Add Playbook cards for any custom-pinned BaseTypes not already in Exchange
+  for (const pin of pinnedItems) {
+    if (matchedPinnedKeys.has(pin.baseType.toLowerCase())) continue;
+    shownCount++;
+    playbookItems.push({
+      id: `pin-${pin.baseType}`,
+      name: pin.minStack > 1 ? `${pin.baseType} (Stack ${pin.minStack}+)` : `${pin.baseType} (Pinned)`,
+      baseType: pin.baseType,
+      category: 'Custom Pin',
+      actionGroup: 'safety',
+      tier: 'pinned',
+      shown: true,
+      isPinned: true,
+      pinMinStack: pin.minStack,
+      minStack: pin.minStack,
+      icon: null,
+      ...convertFromExalted(0, rates),
+      whyValuable: `Custom Always-Show item pinned by you (${pin.minStack > 1 ? `stacks of ${pin.minStack}+` : 'every drop'}) — always shown in your PS5 filter.`,
+      beforeYouSell: ['Remove or adjust its minimum stack anytime under Threshold & Simulator → Always-Show Custom Items.'],
+      tradeUrl: buildTrade2Url(league, pin.baseType),
+      visual: VISUAL_PRESETS.pinned,
     });
   }
 

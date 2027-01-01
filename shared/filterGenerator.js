@@ -298,6 +298,38 @@ export function generatePs5Filter(evaluation, config = {}) {
     }
   }
 
+  // 8b. Custom Always-Show Pinned Items (User Overrides: Breach/Simulacrum Splinters, custom bases, etc.)
+  const pinnedList = Array.isArray(filterBuckets.pinnedItems) ? filterBuckets.pinnedItems : [];
+  if (pinnedList.length > 0) {
+    sections.push('# [[0850]] Custom Always-Show Pinned Items');
+    const alwaysSingle = pinnedList.filter((p) => (p.minStack || 1) <= 1).map((p) => p.baseType);
+    if (alwaysSingle.length > 0) {
+      emitBaseTypeRules(
+        sections,
+        'Custom Always-Show Items',
+        [],
+        alwaysSingle,
+        VISUAL_PRESETS.pinned
+      );
+    }
+    const pinnedByStack = new Map();
+    for (const p of pinnedList) {
+      if ((p.minStack || 1) > 1) {
+        if (!pinnedByStack.has(p.minStack)) pinnedByStack.set(p.minStack, []);
+        pinnedByStack.get(p.minStack).push(p.baseType);
+      }
+    }
+    for (const minStack of [...pinnedByStack.keys()].sort((a, b) => a - b)) {
+      emitBaseTypeRules(
+        sections,
+        `Custom Always-Show Stack >= ${minStack}`,
+        [`StackSize >= ${minStack}`],
+        pinnedByStack.get(minStack),
+        VISUAL_PRESETS.pinned
+      );
+    }
+  }
+
   // 9. Smart StackSize Rules (Cheaper items whose bulk stack clears threshold)
   if (filterBuckets.stackExchangeRules.length > 0) {
     sections.push('# [[0900]] Bulk Currency Stacks Crossing Threshold');

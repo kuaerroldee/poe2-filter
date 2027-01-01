@@ -18,7 +18,12 @@ import {
   LogIn,
   LogOut,
 } from 'lucide-react';
-import { DEFAULT_CONFIG } from '../shared/catalog.js';
+import {
+  CHANCE_BASE_CATALOG,
+  CRAFTING_BASE_CATALOG,
+  DEFAULT_CONFIG,
+  QUICK_PIN_SUGGESTIONS,
+} from '../shared/catalog.js';
 import { evaluateMarket } from '../shared/evaluator.js';
 import { generatePs5Filter } from '../shared/filterGenerator.js';
 import { validatePs5Filter } from '../shared/filterValidator.js';
@@ -51,6 +56,7 @@ type TabId = 'playbook' | 'simulator' | 'changes' | 'sync';
 
 const SYNC_BASELINE_STORAGE_KEY = 'poe2_ps5_sync_baseline_v1';
 const POE_EDIT_URL_STORAGE_KEY = 'poe2_poe_filter_url_v1';
+const CUSTOM_OVERRIDES_STORAGE_KEY = 'poe2_custom_overrides_v1';
 
 async function copyTextReliably(text: string): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {
@@ -96,6 +102,25 @@ function loadStoredPoeUrl(): string {
   }
 }
 
+function loadStoredOverrides(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const n = Number(v);
+      if (typeof k === 'string' && k.length > 0 && Number.isFinite(n) && n >= 0) {
+        out[k] = n;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 const TABS: { id: TabId; label: string; icon: typeof Compass }[] = [
   { id: 'playbook', label: 'What Dropped?', icon: Compass },
   { id: 'simulator', label: 'Threshold & Simulator', icon: Sliders },
@@ -118,7 +143,10 @@ export default function App() {
     { id: 'Standard', name: 'Standard' },
     { id: 'Hardcore', name: 'Hardcore' },
   ]);
-  const [config, setConfig] = useState<FilterConfig>({ ...(DEFAULT_CONFIG as FilterConfig) });
+  const [config, setConfig] = useState<FilterConfig>(() => ({
+    ...(DEFAULT_CONFIG as FilterConfig),
+    customBaseOverrides: loadStoredOverrides(),
+  }));
   const [snapshot, setSnapshot] = useState<MarketSnapshot | null>(null);
   const [diff, setDiff] = useState<MarketDiff | null>(null);
   const [loadingMarket, setLoadingMarket] = useState(true);
@@ -301,6 +329,88 @@ export default function App() {
   useEffect(() => {
     fetchMarket(config.league, false);
   }, [config.league, fetchMarket]);
+
+  // Persist custom overrides & pinned items locally so phone/browser reloads keep them
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CUSTOM_OVERRIDES_STORAGE_KEY, JSON.stringify(config.customBaseOverrides || {}));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [config.customBaseOverrides]);
+
+  // Build searchable catalog of PoE 2 BaseTypes + live Exchange prices for quick pinning
+  const knownItemCatalog = useMemo(() => {
+    const byLower = new Map<string, { name: string; exaltedValue: number; category: string }>();
+    for (const item of snapshot?.exchangeItems || []) {
+      if (!item?.name || /^Uncut (Skill|Spirit|Support) Gem \(Level \d+\)$/i.test(item.name)) continue;
+      byLower.set(item.name.toLowerCase(), {
+        name: item.name,
+        exaltedValue: Number(item.exaltedValue) || 0,
+        category: item.category || 'Exchange',
+      });
+    }
+    for (const t of snapshot?.tabletItems || []) {
+      const n = t?.baseType || t?.name;
+      if (n && !byLower.has(n.toLowerCase())) {
+        byLower.set(n.toLowerCase(), { name: n, exaltedValue: Number(t.exaltedValue) || 0, category: 'Tablet' });
+      }
+    }
+    for (const u of snapshot?.uniqueItems || []) {
+      if (u?.baseType && !byLower.has(u.baseType.toLowerCase())) {
+        byLower.set(u.baseType.toLowerCase(), { name: u.baseType, exaltedValue: 0, category: 'Unique Base' });
+      }
+    }
+    for (const cb of CHANCE_BASE_CATALOG) {
+      if (!byLower.has(cb.baseType.toLowerCase())) {
+        byLower.set(cb.baseType.toLowerCase(), { name: cb.baseType, exaltedValue: cb.rawBaseExaltFallback, category: 'Chance Base' });
+      }
+    }
+    for (const cr of CRAFTING_BASE_CATALOG) {
+      if (!byLower.has(cr.baseType.toLowerCase())) {
+        byLower.set(cr.baseType.toLowerCase(), { name: cr.baseType, exaltedValue: cr.defaultExalt, category: 'Crafting Base' });
+      }
+    }
+    for (const q of QUICK_PIN_SUGGESTIONS) {
+      if (!byLower.has(q.toLowerCase())) {
+        byLower.set(q.toLowerCase(), { name: q, exaltedValue: 0, category: 'Popular' });
+      }
+    }
+    return [...byLower.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [snapshot]);
+
+  const handleTogglePin = useCallback((rawBaseType: string, minStack?: number) => {
+    const cleaned = String(rawBaseType || '').replace(/"/g, '').trim();
+    if (!cleaned) return;
+    setConfig((prev) => {
+      const next = { ...(prev.customBaseOverrides || {}) };
+      const existingKey = Object.keys(next).find(
+        (k) => k.startsWith('pin:') && k.slice(4).toLowerCase() === cleaned.toLowerCase()
+      );
+      if (existingKey && minStack === undefined) {
+        delete next[existingKey];
+        setNotice({ kind: 'success', text: `Removed "${existingKey.slice(4)}" from Always-Show pinned items.` });
+      } else {
+        const pinCount = Object.keys(next).filter((k) => k.startsWith('pin:')).length;
+        if (!existingKey && pinCount >= 60) {
+          setNotice({ kind: 'warn', text: 'You can pin up to 60 custom Always-Show items per preset.' });
+          return prev;
+        }
+        const stackVal = Math.max(1, Math.min(100, Math.floor(Number(minStack ?? 1) || 1)));
+        if (existingKey && existingKey !== `pin:${cleaned}`) {
+          delete next[existingKey];
+        }
+        next[`pin:${cleaned}`] = stackVal;
+        setNotice({
+          kind: 'success',
+          text: stackVal > 1
+            ? `Pinned "${cleaned}" (Stack ${stackVal}+) to always show on your PS5 filter.`
+            : `Pinned "${cleaned}" to always show on your PS5 filter.`,
+        });
+      }
+      return { ...prev, customBaseOverrides: next };
+    });
+  }, []);
 
   // Evaluate filter & generate PS5-safe .filter text
   const evaluation = useMemo(() => evaluateMarket(snapshot, config), [snapshot, config]);
@@ -700,6 +810,8 @@ export default function App() {
             items={evaluation.playbookItems as any}
             byActionGroup={evaluation.byActionGroup as Record<string, number>}
             rates={rates}
+            customBaseOverrides={config.customBaseOverrides}
+            onTogglePin={handleTogglePin}
           />
         </div>
 
@@ -711,9 +823,12 @@ export default function App() {
             hiddenCount={evaluation.hiddenCount}
             cutoffExalted={evaluation.cutoffExalted}
             byActionGroup={evaluation.byActionGroup as Record<string, number>}
+            knownItems={knownItemCatalog}
+            rates={rates}
             savedConfigs={savedConfigs}
             saving={saving}
             onChange={setConfig}
+            onTogglePin={handleTogglePin}
             onSavePreset={handleSavePreset}
             onLoadPreset={(preset) => {
               setConfig({ ...(DEFAULT_CONFIG as FilterConfig), ...preset });

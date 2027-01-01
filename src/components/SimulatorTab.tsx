@@ -1,7 +1,20 @@
-import { Save, RotateCcw } from 'lucide-react';
-import { CRAFTING_BASE_CATALOG, CHANCE_BASE_CATALOG, VISUAL_PRESETS } from '../../shared/catalog.js';
+import { useMemo, useState } from 'react';
+import { Save, RotateCcw, Pin, Plus, X, Check } from 'lucide-react';
+import {
+  CRAFTING_BASE_CATALOG,
+  CHANCE_BASE_CATALOG,
+  QUICK_PIN_SUGGESTIONS,
+  VISUAL_PRESETS,
+} from '../../shared/catalog.js';
+import { formatPriceCompact } from '../../shared/evaluator.js';
 import type { FilterConfig, LeagueInfo } from '../types';
 import { GroundLabelPreview } from './GroundLabelPreview';
+
+interface KnownItemOption {
+  name: string;
+  exaltedValue: number;
+  category: string;
+}
 
 interface Props {
   config: FilterConfig;
@@ -10,9 +23,12 @@ interface Props {
   hiddenCount: number;
   cutoffExalted: number;
   byActionGroup: Record<string, number>;
+  knownItems: KnownItemOption[];
+  rates: { exaltedPerDivine: number; exaltedPerChaos: number };
   savedConfigs: FilterConfig[];
   saving: boolean;
   onChange: (next: FilterConfig) => void;
+  onTogglePin: (baseType: string, minStack?: number) => void;
   onSavePreset: () => void;
   onLoadPreset: (cfg: FilterConfig) => void;
 }
@@ -24,12 +40,53 @@ export function SimulatorTab({
   hiddenCount,
   cutoffExalted,
   byActionGroup,
+  knownItems,
+  rates,
   savedConfigs,
   saving,
   onChange,
+  onTogglePin,
   onSavePreset,
   onLoadPreset,
 }: Props) {
+  const [pinInput, setPinInput] = useState('');
+  const [pinMinStack, setPinMinStack] = useState(1);
+
+  const knownByLower = useMemo(() => {
+    const map = new Map<string, KnownItemOption>();
+    for (const item of knownItems) {
+      map.set(item.name.toLowerCase(), item);
+    }
+    return map;
+  }, [knownItems]);
+
+  const pinnedEntries = useMemo(() => {
+    const out: { key: string; baseType: string; minStack: number; exaltedValue: number }[] = [];
+    for (const [k, v] of Object.entries(config.customBaseOverrides || {})) {
+      if (!k.startsWith('pin:')) continue;
+      const baseType = k.slice(4).trim();
+      if (!baseType) continue;
+      const known = knownByLower.get(baseType.toLowerCase());
+      out.push({
+        key: k,
+        baseType,
+        minStack: Math.max(1, Math.min(100, Math.floor(Number(v) || 1))),
+        exaltedValue: known?.exaltedValue || 0,
+      });
+    }
+    return out.sort((a, b) => a.baseType.localeCompare(b.baseType));
+  }, [config.customBaseOverrides, knownByLower]);
+
+  const pinnedLowerSet = useMemo(
+    () => new Set(pinnedEntries.map((p) => p.baseType.toLowerCase())),
+    [pinnedEntries]
+  );
+
+  const baseOverrideCount = useMemo(
+    () => Object.keys(config.customBaseOverrides || {}).filter((k) => !k.startsWith('pin:')).length,
+    [config.customBaseOverrides]
+  );
+
   const updateSafety = (patch: Partial<FilterConfig['safetyOverrides']>) => {
     onChange({
       ...config,
@@ -48,6 +105,25 @@ export function SimulatorTab({
       }
     }
     onChange({ ...config, customBaseOverrides: next });
+  };
+
+  const resetBaseEstimatesOnly = () => {
+    const next: Record<string, number> = {};
+    for (const [k, v] of Object.entries(config.customBaseOverrides || {})) {
+      if (k.startsWith('pin:')) next[k] = v;
+    }
+    onChange({ ...config, customBaseOverrides: next });
+  };
+
+  const handleAddCustomPin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pinInput.replace(/"/g, '').trim();
+    if (!cleaned) return;
+    // Canonicalize casing if it matches a known PoE 2 item name
+    const canonical = knownByLower.get(cleaned.toLowerCase())?.name || cleaned;
+    onTogglePin(canonical, pinMinStack);
+    setPinInput('');
+    setPinMinStack(1);
   };
 
   const presets: { label: string; unit: FilterConfig['thresholdUnit']; value: number }[] = [
@@ -233,6 +309,7 @@ export function SimulatorTab({
           <GroundLabelPreview label="Gold Ring (Check)" visual={VISUAL_PRESETS.verify_unique} />
           <GroundLabelPreview label="Waystone (Tier 15+)" visual={VISUAL_PRESETS.waystone_top} />
           <GroundLabelPreview label="Waystone (Climbing)" visual={VISUAL_PRESETS.safety_map} />
+          <GroundLabelPreview label="Breach Splinter (Pinned)" visual={VISUAL_PRESETS.pinned} />
           <GroundLabelPreview label="1420 Gold" visual={VISUAL_PRESETS.safety_gold} />
         </div>
       </section>
@@ -359,13 +436,132 @@ export function SimulatorTab({
       </section>
 
       <section className="surface">
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBlockEnd: '0.35rem' }}>
+          <h2 className="surface-title" style={{ margin: 0 }}>
+            <Pin size={17} aria-hidden="true" /> Always-Show Custom Items ({pinnedEntries.length})
+          </h2>
+        </div>
+        <p className="surface-desc">
+          Force specific items (like <strong>Breach Splinter</strong> or <strong>Simulacrum Splinter</strong>) to always show on your PS5 filter even when they fall below your currency cutoff. Items already above your cutoff keep their higher Gold/Red tier styling.
+        </p>
+
+        <div className="field-label" style={{ marginBlockEnd: '0.4rem' }}>Quick-Add Popular Items</div>
+        <div className="pin-chip-row" role="group" aria-label="Quick add popular items to always show">
+          {QUICK_PIN_SUGGESTIONS.map((name) => {
+            const active = pinnedLowerSet.has(name.toLowerCase());
+            const known = knownByLower.get(name.toLowerCase());
+            return (
+              <button
+                key={name}
+                type="button"
+                className={`pin-chip${active ? ' pin-chip-active' : ''}`}
+                aria-pressed={active}
+                onClick={() => onTogglePin(name)}
+              >
+                {active ? <Check size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                <span>{name}</span>
+                {known && known.exaltedValue > 0 ? (
+                  <span className="mono muted" style={{ fontSize: '0.73rem' }}>
+                    {formatPriceCompact(known.exaltedValue, rates)}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <form className="pin-add-form" onSubmit={handleAddCustomPin}>
+          <div className="field" style={{ flex: '1 1 240px', minInlineSize: 0 }}>
+            <label htmlFor="cfg-pin-item" className="field-label">Add Any PoE 2 Item or BaseType</label>
+            <input
+              id="cfg-pin-item"
+              type="text"
+              list="poe2-pin-item-list"
+              className="text-input"
+              placeholder="Search or type exact BaseType (e.g. Breach Splinter, Heavy Belt)…"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+            />
+            <datalist id="poe2-pin-item-list">
+              {knownItems.map((item) => (
+                <option key={item.name} value={item.name} />
+              ))}
+            </datalist>
+          </div>
+
+          <div className="field" style={{ inlineSize: '112px' }}>
+            <label htmlFor="cfg-pin-stack" className="field-label">Min Stack</label>
+            <input
+              id="cfg-pin-stack"
+              type="number"
+              min={1}
+              max={100}
+              className="num-input"
+              value={pinMinStack}
+              onChange={(e) => setPinMinStack(Math.max(1, Math.min(100, Math.floor(Number(e.target.value) || 1))))}
+            />
+          </div>
+
+          <button type="submit" className="btn btn-primary" disabled={!pinInput.trim()}>
+            <Plus size={15} aria-hidden="true" /> Add to Filter
+          </button>
+        </form>
+
+        {pinnedEntries.length > 0 ? (
+          <div className="pinned-list">
+            {pinnedEntries.map((entry) => (
+              <div key={entry.key} className="pinned-row">
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.55rem' }}>
+                  <strong>{entry.baseType}</strong>
+                  {entry.exaltedValue > 0 ? (
+                    <span className="mono muted" style={{ fontSize: '0.78rem' }}>
+                      Live: {formatPriceCompact(entry.exaltedValue, rates)}
+                    </span>
+                  ) : null}
+                </div>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <label className="muted" style={{ fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    Min Stack:
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      aria-label={`Minimum stack size for ${entry.baseType}`}
+                      className="num-input"
+                      style={{ width: '68px', padding: '0.25rem 0.45rem' }}
+                      value={entry.minStack}
+                      onChange={(e) =>
+                        onTogglePin(entry.baseType, Math.max(1, Math.min(100, Math.floor(Number(e.target.value) || 1))))
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => onTogglePin(entry.baseType)}
+                    aria-label={`Remove ${entry.baseType} from Always-Show`}
+                  >
+                    <X size={13} aria-hidden="true" /> Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="muted" style={{ fontSize: '0.82rem', margin: 0 }}>
+            No custom items pinned yet. Tap <strong>Breach Splinter</strong> or <strong>Simulacrum Splinter</strong> above, or add any PoE 2 item name.
+          </p>
+        )}
+      </section>
+
+      <section className="surface">
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBlockEnd: '0.5rem' }}>
           <h2 className="surface-title" style={{ margin: 0 }}>Editable Base Value Estimates (Exalts)</h2>
-          {Object.keys(config.customBaseOverrides).length > 0 ? (
+          {baseOverrideCount > 0 ? (
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => onChange({ ...config, customBaseOverrides: {} })}
+              onClick={resetBaseEstimatesOnly}
             >
               <RotateCcw size={13} aria-hidden="true" /> Reset Overrides
             </button>

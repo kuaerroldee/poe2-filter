@@ -95,6 +95,8 @@ export interface PlaybookItem {
   volumeExalted?: number;
   lowConfidence?: boolean;
   minStack?: number;
+  isPinned?: boolean;
+  pinMinStack?: number;
   overrideKey?: string;
   isCustomPrice?: boolean;
   minIlvl?: number;

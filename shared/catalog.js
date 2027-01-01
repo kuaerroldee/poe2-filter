@@ -337,6 +337,19 @@ export const VISUAL_PRESETS = {
     iconColor: 'Green',
     iconShape: 'Square',
   },
+  pinned: {
+    fontSize: 38,
+    text: [255, 245, 210, 255],
+    border: [255, 200, 75, 255],
+    bg: [58, 38, 12, 245],
+    soundId: 4,
+    soundVol: 220,
+    beam: 'Yellow',
+    beamTemp: true,
+    iconSize: 1,
+    iconColor: 'Yellow',
+    iconShape: 'Hexagon',
+  },
   safety_gold: {
     fontSize: 36,
     text: [255, 230, 130, 255],
@@ -514,6 +527,20 @@ export const CRAFTING_BASE_CATALOG = [
   { baseType: 'Tawhoan Tower Shield', itemClass: 'Tower Shields', minIlvl: 82, defaultExalt: 12, tier: 'B', whyValuable: 'High-armour shield base for Warrior block/res builds.' },
   { baseType: 'Solar Amulet', itemClass: 'Amulets', minIlvl: 82, defaultExalt: 20, tier: 'S', whyValuable: 'Spirit implicit amulet — huge endgame demand for aura/minion crafting.' },
   { baseType: 'Prismatic Ring', itemClass: 'Rings', minIlvl: 82, defaultExalt: 14, tier: 'A', whyValuable: 'Triple-elemental resistance implicit ring base sought by nearly every build.' },
+];
+
+export const QUICK_PIN_SUGGESTIONS = [
+  'Breach Splinter',
+  'Simulacrum Splinter',
+  "Artificer's Orb",
+  'Exalted Orb',
+  'Orb of Alchemy',
+  'Vaal Orb',
+  "Gemcutter's Prism",
+  'Chance Shard',
+  'Expedition Logbook',
+  "Greater Jeweller's Orb",
+  'Regal Orb',
 ];
 
 export const DEFAULT_CONFIG = {
